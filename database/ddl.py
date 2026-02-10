@@ -195,3 +195,86 @@ DEPENDENCY_RESULTS_QUERY = """
     FROM {temp_table}
     ORDER BY parent_series_id, child_series_id
 """
+
+# ============================================================================
+# Unified Lookup Table SQL Templates
+# ============================================================================
+
+# Template for unified lookup table view SELECT columns
+# The unified view has: lookup_id, lookup_type, code, name
+# Placeholders: none (static template)
+UNIFIED_LOOKUP_VIEW_SELECT = """
+        row_number() OVER (ORDER BY lookup_type, code, name) AS lookup_id,
+        lookup_type,
+        code,
+        name
+"""
+
+# Template for unified lookup table view WHERE clause
+# Placeholders: none (static template)
+UNIFIED_LOOKUP_VIEW_WHERE = """
+        WHERE lookup_type IS NOT NULL AND lookup_type != '' 
+            AND (code IS NOT NULL AND code != '' OR name IS NOT NULL AND name != '')
+"""
+
+# Template for unified lookup table view ORDER BY
+# Placeholders: none (static template)
+UNIFIED_LOOKUP_VIEW_ORDER_BY = "lookup_type, code, name"
+
+# Template for querying unified lookup table by lookup_type and name
+# Placeholders: none (uses parameterized queries)
+UNIFIED_LOOKUP_QUERY_BY_NAME = """
+    SELECT * FROM lookupTables 
+    WHERE lookup_type = ? AND name = ? 
+    LIMIT 1
+"""
+
+# Template for querying unified lookup table by lookup_type and code
+# Placeholders: none (uses parameterized queries)
+UNIFIED_LOOKUP_QUERY_BY_CODE = """
+    SELECT * FROM lookupTables 
+    WHERE lookup_type = ? AND code = ? 
+    LIMIT 1
+"""
+
+# Template for querying unified lookup table by lookup_type and lookup_id
+# Placeholders: none (uses parameterized queries)
+UNIFIED_LOOKUP_QUERY_BY_ID = """
+    SELECT * FROM lookupTables 
+    WHERE lookup_type = ? AND lookup_id = ? 
+    LIMIT 1
+"""
+
+# Template for querying all lookup values for a lookup_type
+# Placeholders: {order_by_column} (e.g., "code", "name")
+UNIFIED_LOOKUP_QUERY_ALL = """
+    SELECT * FROM lookupTables 
+    WHERE lookup_type = ? 
+    ORDER BY {order_by_column}
+"""
+
+# Template for searching lookup values (partial match)
+# Placeholders: {where_clause} (e.g., "WHERE lookup_type = ? AND name LIKE ?" or "WHERE lookup_type = ? AND (name LIKE ? OR code LIKE ?)")
+#                 {order_by_column} (e.g., "code", "name")
+#                 {limit} (e.g., 100)
+UNIFIED_LOOKUP_QUERY_SEARCH = """
+    SELECT * FROM lookupTables 
+    {where_clause}
+    ORDER BY {order_by_column} 
+    LIMIT {limit}
+"""
+
+# Template for checking if lookup value exists
+# Placeholders: {column_name} (e.g., "code", "name")
+UNIFIED_LOOKUP_QUERY_EXISTS = """
+    SELECT * FROM lookupTables 
+    WHERE lookup_type = ? AND {column_name} = ? 
+    LIMIT 1
+"""
+
+# Template for getting distinct lookup values for validation
+# Placeholders: {query_field} (e.g., "code", "name")
+UNIFIED_LOOKUP_QUERY_DISTINCT_VALUES = """
+    SELECT DISTINCT {query_field} FROM lookupTables 
+    WHERE lookup_type = ? AND {query_field} IS NOT NULL AND {query_field} != ''
+"""

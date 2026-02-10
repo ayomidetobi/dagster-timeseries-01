@@ -29,16 +29,16 @@ from dagster_quickstart.utils.duckdb.table_operations import (
 )
 from dagster_quickstart.utils.duckdb.view_operations import (
     build_dependency_view_sql,
-    build_lookup_table_view_sql,
     build_meta_series_view_sql,
+    build_unified_lookup_view_sql,
     build_view_sql,
     create_or_update_duckdb_view,
 )
 
 __all__ = [
     "build_dependency_view_sql",
-    "build_lookup_table_view_sql",
     "build_meta_series_view_sql",
+    "build_unified_lookup_view_sql",
     "build_pivot_columns",
     "build_select_columns",
     "build_union_all_query_for_lookup_tables",

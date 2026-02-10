@@ -72,20 +72,10 @@ DATE_FORMAT: str = "%Y-%m-%d"
 DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 
 # Database table names
+# Note: Individual lookup tables (assetClassLookup, productTypeLookup, etc.) are no longer used.
+# All lookup types are now stored in the unified "lookupTables" view.
 DB_TABLES: Dict[str, str] = {
-    "asset_class": "assetClassLookup",
-    "product_type": "productTypeLookup",
-    "sub_asset_class": "subAssetClassLookup",
-    "data_type": "dataTypeLookup",
-    "structure_type": "structureTypeLookup",
-    "market_segment": "marketSegmentLookup",
-    "field_type": "fieldTypeLookup",
-    "ticker_source": "tickerSourceLookup",
-    "region": "regionLookup",
-    "currency": "currencyLookup",
-    "term": "termLookup",
-    "tenor": "tenorLookup",
-    "country": "countryLookup",
+    "lookup_tables": "lookupTables",
     "meta_series": "metaSeries",
     "dependency_graph": "seriesDependencyGraph",
     "calculation_log": "calculationLog",
