@@ -8,10 +8,9 @@ from dagster import AssetExecutionContext
 from dagster_quickstart.resources import DuckDBResource
 from dagster_quickstart.utils.constants import (
     CODE_BASED_LOOKUPS,
-    DB_COLUMNS,
-    DB_TABLES,
     LOOKUP_TABLE_PROCESSING_ORDER,
 )
+from database.ddl import UNIFIED_LOOKUP_QUERY_DISTINCT_VALUES
 from dagster_quickstart.utils.exceptions import InvalidLookupReferenceError
 
 
@@ -57,25 +56,33 @@ class ReferentialIntegrityValidator:
         self._lookup_cache: Dict[str, Set[str]] = {}
 
     def _get_query_field(self, lookup_type: str) -> str:
-        """Determine which database column to query for a given lookup type.
+        """Determine which canonical column to query for a given lookup type.
+
+        The unified lookupTables view uses canonical columns: code, name.
+        This method determines which one to use for validation.
 
         Args:
             lookup_type: Type of lookup (e.g., "asset_class", "field_type")
 
         Returns:
-            Name of the database column to query for validation
+            Name of the canonical column to query for validation ('code' or 'name')
         """
         if lookup_type in CODE_BASED_LOOKUPS:
-            # For code-based lookups, use the check_field (which field is used for validation)
+            # For code-based lookups, use the check_field to determine which to validate against
             _, _, check_field = CODE_BASED_LOOKUPS[lookup_type]
-            return check_field
+            # Map check_field to canonical column: if it's a code field, use 'code', else use 'name'
+            if "code" in check_field.lower():
+                return "code"
+            else:
+                return "name"
 
-        # For simple lookups, use the name column
-        _, name_column = DB_COLUMNS[lookup_type]
-        return name_column
+        # For simple lookups, use canonical 'name' column
+        return "name"
 
     def _get_lookup_values(self, lookup_type: str) -> Set[str]:
         """Get all valid lookup values for a given lookup type.
+
+        Queries unified lookupTables view, filtering by lookup_type.
 
         Args:
             lookup_type: Type of lookup (e.g., "asset_class", "field_type")
@@ -86,14 +93,22 @@ class ReferentialIntegrityValidator:
         if lookup_type in self._lookup_cache:
             return self._lookup_cache[lookup_type]
 
-        table_name = DB_TABLES[lookup_type]
-        query_field = self._get_query_field(lookup_type)
+        # Determine which canonical column to query (code or name)
+        if lookup_type in CODE_BASED_LOOKUPS:
+            # For code-based lookups, use the check_field to determine which to validate against
+            _, _, check_field = CODE_BASED_LOOKUPS[lookup_type]
+            # Map check_field to canonical column: if it's a code field, use 'code', else use 'name'
+            if "code" in check_field.lower():
+                query_field = "code"
+            else:
+                query_field = "name"
+        else:
+            # For simple lookups, use canonical 'name' column
+            query_field = "name"
 
-        query = (
-            f"SELECT DISTINCT {query_field} FROM {table_name} "
-            f"WHERE {query_field} IS NOT NULL AND {query_field} != ''"
-        )
-        df = self.duckdb.execute_query(query)
+        # Query unified lookupTables view
+        query = UNIFIED_LOOKUP_QUERY_DISTINCT_VALUES.format(query_field=query_field).strip()
+        df = self.duckdb.execute_query(query, parameters=[lookup_type])
 
         values: Set[str] = set()
         if df is not None and not df.empty:

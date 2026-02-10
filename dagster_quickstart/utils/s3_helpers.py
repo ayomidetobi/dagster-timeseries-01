@@ -16,7 +16,7 @@ from dagster_quickstart.utils.constants import (
     S3_PARTITION_SERIES_CODE,
 )
 from dagster_quickstart.utils.exceptions import DatabaseQueryError
-
+from database.schema  import TickerSource
 
 def build_s3_control_table_path(
     control_type: str, version_date: str, filename: str = S3_PARQUET_FILE_NAME
@@ -42,20 +42,25 @@ def build_s3_control_table_path(
     return f"{S3_BASE_PATH_CONTROL}/{control_type}/{filename}"
 
 
-def build_s3_value_data_path(series_code: str, filename: str = S3_PARQUET_FILE_NAME) -> str:
+def build_s3_value_data_path(
+    series_code: str,
+    tickersource: TickerSource = TickerSource.BLOOMBERG,
+    filename: str = S3_PARQUET_FILE_NAME,
+) -> str:
     """Build relative S3 path for unified value data Parquet file.
 
     Value data is stored in a single file per series_code, ordered by timestamp.
-    Path format: value-data/series_code={series_code}/data.parquet
+    Path format: value-data/ticker_source={tickersource}/series_code={series_code}/data.parquet
 
     Args:
         series_code: Series code (readable identifier)
+        tickersource: Ticker source (default: TickerSource.BLOOMBERG)
         filename: Parquet filename (default: uses S3_PARQUET_FILE_NAME constant)
 
     Returns:
-        Relative S3 path (e.g., 'value-data/series_code=AAPL_US_EQ/data.parquet')
+        Relative S3 path (e.g., 'value-data/ticker_source=Bloomberg/series_code=AAPL_US_EQ/data.parquet')
     """
-    return f"{S3_BASE_PATH_VALUE_DATA}/{S3_PARTITION_SERIES_CODE}={series_code}/{filename}"
+    return f"{S3_BASE_PATH_VALUE_DATA}/{tickersource.value}/{series_code}/{filename}"
 
 
 # ============================================================================

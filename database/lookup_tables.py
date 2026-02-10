@@ -14,27 +14,33 @@ from dagster_quickstart.resources import DuckDBResource
 from dagster_quickstart.utils.constants import (
     CODE_BASED_LOOKUPS,
     DB_COLUMNS,
-    DB_TABLES,
-    LOOKUP_TABLE_PROCESSING_ORDER,
     S3_CONTROL_LOOKUP,
     S3_PARQUET_FILE_NAME,
 )
 from dagster_quickstart.utils.duckdb_helpers import (
-    build_lookup_table_view_sql,
     build_union_all_query_for_lookup_tables,
     create_or_update_duckdb_view,
     create_temp_table_from_query,
     unregister_temp_table,
 )
+from dagster_quickstart.utils.duckdb.view_operations import build_unified_lookup_view_sql
 from dagster_quickstart.utils.exceptions import (
     DatabaseQueryError,  # noqa: F401  # Used in docstrings
+)
+from database.ddl import (
+    UNIFIED_LOOKUP_QUERY_ALL,
+    UNIFIED_LOOKUP_QUERY_BY_CODE,
+    UNIFIED_LOOKUP_QUERY_BY_ID,
+    UNIFIED_LOOKUP_QUERY_BY_NAME,
+    UNIFIED_LOOKUP_QUERY_EXISTS,
+    UNIFIED_LOOKUP_QUERY_SEARCH,
 )
 from dagster_quickstart.utils.helpers import (
     build_full_s3_path,
     build_s3_control_table_path,
     write_to_s3_control_table,
 )
-from database.utils import DatabaseResource, get_by_id, get_by_name
+from database.utils import DatabaseResource, query_to_dict
 
 
 class LookupTableManager:
@@ -58,10 +64,42 @@ class LookupTableManager:
         """
         self.database = database
 
+    def _map_canonical_to_expected_columns(
+        self, lookup_type: str, canonical_record: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Map canonical lookup table format to expected column names.
+
+        The unified lookupTables view has canonical format: lookup_id, lookup_type, code, name
+        This method maps it to the expected column names for each lookup type.
+
+        Args:
+            lookup_type: Type of lookup (e.g., "asset_class")
+            canonical_record: Record from unified lookupTables view
+
+        Returns:
+            Dictionary with mapped column names
+        """
+        id_column, name_column = DB_COLUMNS[lookup_type]
+        mapped_record = {
+            id_column: canonical_record.get("lookup_id"),
+            "lookup_type": canonical_record.get("lookup_type"),
+        }
+
+        if lookup_type in CODE_BASED_LOOKUPS:
+            # Code-based lookups: map code and name to code_field and name_field
+            code_field, name_field, _ = CODE_BASED_LOOKUPS[lookup_type]
+            mapped_record[code_field] = canonical_record.get("code")
+            mapped_record[name_field] = canonical_record.get("name")
+        else:
+            # Simple lookups: map name to name_column
+            mapped_record[name_column] = canonical_record.get("name")
+
+        return mapped_record
+
     def _get_lookup_by_name(self, lookup_type: str, name: str) -> Optional[Dict[str, Any]]:
         """Generic method to get a lookup record by name.
 
-        Queries DuckDB view over S3 control table.
+        Queries unified lookupTables view over S3 control table.
 
         Args:
             lookup_type: Type of lookup (e.g., "asset_class")
@@ -70,14 +108,21 @@ class LookupTableManager:
         Returns:
             Dictionary with record data or None if not found
         """
-        table_name = DB_TABLES[lookup_type]
-        _, name_column = DB_COLUMNS[lookup_type]
-        return get_by_name(self.database, table_name, name_column, name)
+        # Query unified lookupTables view, filtering by lookup_type and name
+        # Map canonical 'name' column to expected name_column
+        query = UNIFIED_LOOKUP_QUERY_BY_NAME.strip()
+        result = self.database.execute_query(query, parameters=[lookup_type, name])
+        record = query_to_dict(result)
+        
+        # Map canonical columns (code, name) to expected column names
+        if record:
+            return self._map_canonical_to_expected_columns(lookup_type, record)
+        return None
 
     def _get_lookup_by_id(self, lookup_type: str, record_id: int) -> Optional[Dict[str, Any]]:
         """Generic method to get a lookup record by ID.
 
-        Queries DuckDB view over S3 control table.
+        Queries unified lookupTables view over S3 control table.
 
         Args:
             lookup_type: Type of lookup (e.g., "asset_class")
@@ -86,9 +131,15 @@ class LookupTableManager:
         Returns:
             Dictionary with record data or None if not found
         """
-        table_name = DB_TABLES[lookup_type]
-        id_column, _ = DB_COLUMNS[lookup_type]
-        return get_by_id(self.database, table_name, id_column, record_id)
+        # Query unified lookupTables view, filtering by lookup_type and lookup_id
+        query = UNIFIED_LOOKUP_QUERY_BY_ID.strip()
+        result = self.database.execute_query(query, parameters=[lookup_type, record_id])
+        record = query_to_dict(result)
+        
+        # Map canonical columns (code, name) to expected column names
+        if record:
+            return self._map_canonical_to_expected_columns(lookup_type, record)
+        return None
 
     # Asset Class methods
     def get_asset_class_by_name(self, name: str) -> Optional[Dict[str, Any]]:
@@ -143,8 +194,12 @@ class LookupTableManager:
 
     def get_ticker_source_by_code(self, code: str) -> Optional[Dict[str, Any]]:
         """Get ticker source by code."""
-        table_name = DB_TABLES["ticker_source"]
-        return get_by_name(self.database, table_name, "ticker_source_code", code)
+        query = UNIFIED_LOOKUP_QUERY_BY_CODE.strip()
+        result = self.database.execute_query(query, parameters=["ticker_source", code])
+        record = query_to_dict(result)
+        if record:
+            return self._map_canonical_to_expected_columns("ticker_source", record)
+        return None
 
     # Region methods
     def get_region_by_name(self, name: str) -> Optional[Dict[str, Any]]:
@@ -154,8 +209,12 @@ class LookupTableManager:
     # Currency methods
     def get_currency_by_code(self, code: str) -> Optional[Dict[str, Any]]:
         """Get currency by code."""
-        table_name = DB_TABLES["currency"]
-        return get_by_name(self.database, table_name, "currency_code", code)
+        query = UNIFIED_LOOKUP_QUERY_BY_CODE.strip()
+        result = self.database.execute_query(query, parameters=["currency", code])
+        record = query_to_dict(result)
+        if record:
+            return self._map_canonical_to_expected_columns("currency", record)
+        return None
 
     # Term methods
     def get_term_by_name(self, name: str) -> Optional[Dict[str, Any]]:
@@ -165,14 +224,22 @@ class LookupTableManager:
     # Tenor methods
     def get_tenor_by_code(self, code: str) -> Optional[Dict[str, Any]]:
         """Get tenor by code."""
-        table_name = DB_TABLES["tenor"]
-        return get_by_name(self.database, table_name, "tenor_code", code)
+        query = UNIFIED_LOOKUP_QUERY_BY_CODE.strip()
+        result = self.database.execute_query(query, parameters=["tenor", code])
+        record = query_to_dict(result)
+        if record:
+            return self._map_canonical_to_expected_columns("tenor", record)
+        return None
 
     # Country methods
     def get_country_by_code(self, code: str) -> Optional[Dict[str, Any]]:
         """Get country by code."""
-        table_name = DB_TABLES["country"]
-        return get_by_name(self.database, table_name, "country_code", code)
+        query = UNIFIED_LOOKUP_QUERY_BY_CODE.strip()
+        result = self.database.execute_query(query, parameters=["country", code])
+        record = query_to_dict(result)
+        if record:
+            return self._map_canonical_to_expected_columns("country", record)
+        return None
 
     # Generic CRUD functions for querying lookup tables
 
@@ -181,7 +248,7 @@ class LookupTableManager:
     ) -> List[Dict[str, Any]]:
         """Get all lookup values for a given lookup type.
 
-        Queries DuckDB view over S3 control table.
+        Queries unified lookupTables view over S3 control table.
 
         Args:
             lookup_type: Type of lookup (e.g., "asset_class")
@@ -190,25 +257,37 @@ class LookupTableManager:
         Returns:
             List of dictionaries with lookup record data
         """
-        table_name = DB_TABLES[lookup_type]
-        id_column, name_column = DB_COLUMNS[lookup_type]
-
-        # Determine order by column
+        # Determine order by column (use canonical 'code' or 'name' for ordering)
         if order_by:
-            order_col = order_by
+            # Map expected column name to canonical column name
+            if lookup_type in CODE_BASED_LOOKUPS:
+                code_field, name_field, _ = CODE_BASED_LOOKUPS[lookup_type]
+                if order_by == code_field:
+                    order_col = "code"
+                elif order_by == name_field:
+                    order_col = "name"
+                else:
+                    order_col = "code"
+            else:
+                _, name_column = DB_COLUMNS[lookup_type]
+                if order_by == name_column:
+                    order_col = "name"
+                else:
+                    order_col = "name"
         elif lookup_type in CODE_BASED_LOOKUPS:
-            code_field, _, _ = CODE_BASED_LOOKUPS[lookup_type]
-            order_col = code_field
+            order_col = "code"
         else:
-            order_col = name_column
+            order_col = "name"
 
-        query = f"SELECT * FROM {table_name} ORDER BY {order_col}"
-        result = self.database.execute_query(query)
+        query = UNIFIED_LOOKUP_QUERY_ALL.format(order_by_column=order_col).strip()
+        result = self.database.execute_query(query, parameters=[lookup_type])
 
         if result is None or result.empty:
             return []
 
-        return result.to_dict("records")
+        # Map canonical columns to expected column names
+        records = result.to_dict("records")
+        return [self._map_canonical_to_expected_columns(lookup_type, record) for record in records]
 
     def lookup_exists(self, lookup_type: str, value: str, by_code: bool = False) -> bool:
         """Check if a lookup value exists.
@@ -222,13 +301,14 @@ class LookupTableManager:
             True if lookup value exists, False otherwise
         """
         if by_code and lookup_type in CODE_BASED_LOOKUPS:
-            code_field, _, _ = CODE_BASED_LOOKUPS[lookup_type]
-            table_name = DB_TABLES[lookup_type]
-            result = get_by_name(self.database, table_name, code_field, value)
+            # Search by code in unified lookupTables view
+            query = UNIFIED_LOOKUP_QUERY_EXISTS.format(column_name="code").strip()
+            result = self.database.execute_query(query, parameters=[lookup_type, value])
+            record = query_to_dict(result)
+            return record is not None
         else:
             result = self._get_lookup_by_name(lookup_type, value)
-
-        return result is not None
+            return result is not None
 
     def get_lookup_by_code_or_name(self, lookup_type: str, value: str) -> Optional[Dict[str, Any]]:
         """Get lookup record by code or name (tries code first, then name).
@@ -244,11 +324,11 @@ class LookupTableManager:
         """
         # Try code first if it's a code-based lookup
         if lookup_type in CODE_BASED_LOOKUPS:
-            code_field, _, _ = CODE_BASED_LOOKUPS[lookup_type]
-            table_name = DB_TABLES[lookup_type]
-            result = get_by_name(self.database, table_name, code_field, value)
-            if result:
-                return result
+            query = UNIFIED_LOOKUP_QUERY_BY_CODE.strip()
+            result = self.database.execute_query(query, parameters=[lookup_type, value])
+            record = query_to_dict(result)
+            if record:
+                return self._map_canonical_to_expected_columns(lookup_type, record)
 
         # Fall back to name
         return self._get_lookup_by_name(lookup_type, value)
@@ -266,30 +346,32 @@ class LookupTableManager:
         Returns:
             List of dictionaries with matching lookup records
         """
-        table_name = DB_TABLES[lookup_type]
-        id_column, name_column = DB_COLUMNS[lookup_type]
-
         # Escape search term to prevent SQL injection
         # Replace single quotes with two single quotes (SQL escape)
         escaped_term = search_term.replace("'", "''")
         search_pattern = f"%{escaped_term}%"
 
-        # Build search query - search in name column and code column if applicable
+        # Build search query - search in canonical 'name' and 'code' columns
         if lookup_type in CODE_BASED_LOOKUPS:
-            code_field, name_field, _ = CODE_BASED_LOOKUPS[lookup_type]
-            where_clause = f"WHERE {name_field} LIKE '{search_pattern}' OR {code_field} LIKE '{search_pattern}'"
-            order_col = code_field
+            where_clause = "WHERE lookup_type = ? AND (name LIKE ? OR code LIKE ?)"
+            order_col = "code"
+            params = [lookup_type, search_pattern, search_pattern]
         else:
-            where_clause = f"WHERE {name_column} LIKE '{search_pattern}'"
-            order_col = name_column
+            where_clause = "WHERE lookup_type = ? AND name LIKE ?"
+            order_col = "name"
+            params = [lookup_type, search_pattern]
 
-        query = f"SELECT * FROM {table_name} {where_clause} ORDER BY {order_col} LIMIT {limit}"
-        result = self.database.execute_query(query)
+        query = UNIFIED_LOOKUP_QUERY_SEARCH.format(
+            where_clause=where_clause, order_by_column=order_col, limit=limit
+        ).strip()
+        result = self.database.execute_query(query, parameters=params)
 
         if result is None or result.empty:
             return []
 
-        return result.to_dict("records")
+        # Map canonical columns to expected column names
+        records = result.to_dict("records")
+        return [self._map_canonical_to_expected_columns(lookup_type, record) for record in records]
 
     # CRUD Operations for S3 Control Tables
 
@@ -300,9 +382,15 @@ class LookupTableManager:
         version_date: str,
         context: Optional[AssetExecutionContext] = None,
     ) -> str:
-        """Save all lookup table data to S3 control table (versioned, immutable).
+        """Save all lookup table data to a unified S3 control table (versioned, immutable).
+
+        Saves all lookup types (asset_class, product_type, etc.) to a single unified
+        S3 Parquet file with canonical format: lookup_type, code, name.
+        This is similar to how meta_series is stored - one unified table, not separate
+        tables for each lookup type.
 
         Uses UNION ALL to combine all lookup tables in SQL, no pandas involved.
+        All lookup types are saved to a single S3 path: control/lookup/data.parquet
 
         Args:
             duckdb: DuckDB resource with S3 access.
@@ -311,7 +399,7 @@ class LookupTableManager:
             context: Optional Dagster execution context for logging.
 
         Returns:
-            Relative S3 path to the control table file.
+            Relative S3 path to the unified control table file.
 
         Raises:
             DatabaseQueryError: If write operation fails.
@@ -377,7 +465,10 @@ class LookupTableManager:
         version_date: str,
         context: Optional[AssetExecutionContext] = None,
     ) -> None:
-        """Create or update DuckDB views over S3 control table for all lookup tables.
+        """Create or update unified DuckDB view over S3 control table for all lookup tables.
+
+        Creates a single unified view (lookupTables) similar to metaSeries, containing all
+        lookup types in one table instead of separate views for each lookup type.
 
         Args:
             duckdb: DuckDB resource with S3 access.
@@ -392,22 +483,17 @@ class LookupTableManager:
         )
         full_s3_path = build_full_s3_path(duckdb, relative_path)
 
-        for lookup_type in LOOKUP_TABLE_PROCESSING_ORDER:
-            table_name = DB_TABLES[lookup_type]
-            view_sql = build_lookup_table_view_sql(lookup_type, full_s3_path)
+        # Create unified lookup table view (single view for all lookup types)
+        view_sql = build_unified_lookup_view_sql(duckdb, full_s3_path, context)
 
-            create_or_update_duckdb_view(
-                duckdb=duckdb,
-                view_name=table_name,
-                view_sql=view_sql,
-                context=context,
-            )
-            if context:
-                context.log.debug(
-                    f"Created/updated {table_name} view pointing to S3 control table version {version_date}"
-                )
+        create_or_update_duckdb_view(
+            duckdb=duckdb,
+            view_name="lookupTables",
+            view_sql=view_sql,
+            context=context,
+        )
 
         if context:
             context.log.info(
-                f"Created/updated all lookup table views pointing to S3 control table version {version_date}"
+                f"Created/updated unified lookupTables view pointing to S3 control table version {version_date}"
             )

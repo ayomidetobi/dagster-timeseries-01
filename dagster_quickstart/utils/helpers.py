@@ -24,8 +24,8 @@ from dagster_quickstart.utils.data_processing_helpers import (
 # DuckDB helpers
 from dagster_quickstart.utils.duckdb_helpers import (
     build_dependency_view_sql,
-    build_lookup_table_view_sql,
     build_meta_series_view_sql,
+    build_unified_lookup_view_sql,
     build_pivot_columns,
     build_union_all_query_for_lookup_tables,
     build_union_query_for_parents,
@@ -61,8 +61,8 @@ from dagster_quickstart.utils.validation_helpers import (
 __all__ = [
     "build_dependency_view_sql",
     "build_full_s3_path",
-    "build_lookup_table_view_sql",
     "build_meta_series_view_sql",
+    "build_unified_lookup_view_sql",
     "build_pivot_columns",
     "build_s3_control_table_path",
     "build_s3_value_data_path",
